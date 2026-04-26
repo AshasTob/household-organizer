@@ -1,0 +1,390 @@
+@page "/events"
+@attribute [Authorize]
+@rendermode InteractiveServer
+@inject IEventStore Store
+@inject AuthenticationStateProvider AuthState
+@inject IOptions<AuthOptions> AuthOptionsAccessor
+
+<PageTitle>Events</PageTitle>
+
+<div class="row between" style="margin-bottom:0.5rem">
+    <h1 style="margin:0">Events</h1>
+    <button class="btn btn-primary" @onclick="StartNew">+ Add</button>
+</div>
+
+<div class="toggle-row">
+    <button class="toggle @(View == ViewKind.List     ? "active" : "")" @onclick="() => View = ViewKind.List">List</button>
+    <button class="toggle @(View == ViewKind.Calendar ? "active" : "")" @onclick="() => View = ViewKind.Calendar">Calendar</button>
+</div>
+
+<div class="toggle-row">
+    <button class="toggle tog-both @(OwnerFilter == "Both" ? "active" : "")" @onclick='() => SetFilter("Both")'>Both</button>
+    @foreach (var u in AuthOptionsAccessor.Value.Users)
+    {
+        <button class="toggle @OwnerToggleClass(u.Name) @(OwnerFilter == u.Name ? "active" : "")"
+                @onclick="() => SetFilter(u.Name)">@u.Name</button>
+    }
+</div>
+
+@if (Loading)
+{
+    <p class="muted">Loading…</p>
+}
+else if (View == ViewKind.List)
+{
+    @* "Someday" section: events without a date *@
+    @if (Someday.Any())
+    {
+        <div class="card">
+            <h2>Someday</h2>
+            @foreach (var ev in Someday) { @RenderRow(ev) }
+        </div>
+    }
+
+    @* Upcoming and past, grouped by date *@
+    @foreach (var grp in Scheduled)
+    {
+        <div class="card">
+            <h2>@grp.Key.ToString("ddd, dd MMM yyyy")</h2>
+            @foreach (var ev in grp) { @RenderRow(ev) }
+        </div>
+    }
+
+    @if (!Someday.Any() && !Scheduled.Any())
+    {
+        <p class="muted text-center">No events yet. Add one ☝️</p>
+    }
+}
+else
+{
+    @* Calendar view *@
+    <div class="cal-head">
+        <button class="btn btn-ghost" @onclick="() => ShiftMonth(-1)">‹</button>
+        <div class="cal-title">@CalMonth.ToString("MMMM yyyy")</div>
+        <button class="btn btn-ghost" @onclick="() => ShiftMonth(+1)">›</button>
+    </div>
+    <div class="cal-grid">
+        @foreach (var d in new[] { "Mon","Tue","Wed","Thu","Fri","Sat","Sun" })
+        {
+            <div class="cal-dow">@d</div>
+        }
+        @foreach (var cell in CalendarCells)
+        {
+            <button class="cal-cell @(cell.InMonth ? "" : "out")
+                                    @(cell.IsToday ? "today" : "")
+                                    @(SelectedDay == cell.Date ? "selected" : "")"
+                    @onclick="() => SelectedDay = cell.Date">
+                <div class="cal-num">@cell.Date.Day</div>
+                <div class="cal-dots">
+                    @foreach (var ev in cell.Events.Take(3))
+                    {
+                        <span class="user-dot @OwnerClass(ev.Owner)" title="@ev.Title"></span>
+                    }
+                    @if (cell.Events.Count > 3)
+                    {
+                        <span class="more">+@(cell.Events.Count - 3)</span>
+                    }
+                </div>
+            </button>
+        }
+    </div>
+
+    @if (SelectedDay.HasValue)
+    {
+        var dayEvents = CalendarCells.FirstOrDefault(c => c.Date == SelectedDay.Value)?.Events ?? new List<Event>();
+        <div class="card">
+            <h2>@SelectedDay.Value.ToString("ddd, dd MMM")</h2>
+            @if (dayEvents.Count == 0)
+            {
+                <p class="muted">Nothing scheduled.</p>
+                <button class="btn btn-ghost btn-block" @onclick="() => StartNewOnDay(SelectedDay.Value)">+ Add event for this day</button>
+            }
+            else
+            {
+                @foreach (var ev in dayEvents) { @RenderRow(ev) }
+                <button class="btn btn-ghost btn-block" @onclick="() => StartNewOnDay(SelectedDay.Value)">+ Add another</button>
+            }
+        </div>
+    }
+}
+
+@if (Editor is not null)
+{
+    <div class="modal-back" @onclick="CancelEdit">
+        <div class="modal" @onclick:stopPropagation>
+            <h2>@(string.IsNullOrEmpty(Editor.Id) ? "New event" : "Edit event")</h2>
+            <div class="stack">
+                <input type="text" placeholder="Title" @bind="Editor.Title" />
+
+                <div class="row">
+                    <label class="row" style="gap:0.3rem">
+                        <input type="checkbox" @bind="Editor.HasDate" />
+                        <span>Has date</span>
+                    </label>
+                </div>
+                @if (Editor.HasDate)
+                {
+                    <div class="row">
+                        <input type="date" @bind="Editor.Date" />
+                        <input type="time" @bind="Editor.Time" />
+                    </div>
+                }
+
+                <div class="row">
+                    @foreach (var o in OwnerChoices)
+                    {
+                        <button type="button"
+                                class="toggle @OwnerToggleClass(o) @(Editor.Owner == o ? "active" : "")"
+                                @onclick="() => Editor.Owner = o">@o</button>
+                    }
+                </div>
+
+                <textarea rows="2" placeholder="Note (optional)" @bind="Editor.Note"></textarea>
+
+                <div class="row">
+                    <button class="btn btn-primary" @onclick="SaveEditor" disabled="@string.IsNullOrWhiteSpace(Editor.Title)">Save</button>
+                    <button class="btn btn-ghost" @onclick="CancelEdit">Cancel</button>
+                    @if (!string.IsNullOrEmpty(Editor.Id))
+                    {
+                        <button class="btn btn-danger" style="margin-left:auto" @onclick="DeleteFromEditor">Delete</button>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+<style>
+    /* .toggle / .toggle-row / .user-badge / .user-dot live in app.css (shared). */
+
+    .ev-row { display: flex; gap: 0.6rem; align-items: center; padding: 0.45rem 0; border-bottom: 1px solid var(--border); }
+    .ev-row:last-child { border-bottom: none; }
+    .ev-title { flex: 1; }
+    .ev-time { color: var(--muted); font-size: 0.8rem; }
+
+    /* Calendar */
+    .cal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem; }
+    .cal-title { font-weight: 700; font-size: 1.05rem; }
+    .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; background: var(--border); border: 1px solid var(--border); border-radius: 0.5rem; overflow: hidden; }
+    .cal-dow { background: var(--surface-2); text-align: center; font-size: 0.7rem; color: var(--muted); padding: 0.3rem 0; font-weight: 600; }
+    .cal-cell {
+        background: var(--surface); border: none; padding: 0.3rem 0.2rem; min-height: 3.2rem;
+        text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 0.15rem;
+        color: var(--text); font: inherit;
+    }
+    .cal-cell.out { color: var(--muted); background: var(--surface-2); }
+    .cal-cell.today .cal-num { color: var(--accent-dark); font-weight: 800; }
+    .cal-cell.selected { outline: 2px solid var(--accent); outline-offset: -2px; }
+    .cal-num { font-size: 0.8rem; font-weight: 600; }
+    .cal-dots { display: flex; gap: 2px; flex-wrap: wrap; align-items: center; }
+    .more { font-size: 0.6rem; color: var(--muted); }
+
+    /* Modal */
+    .modal-back {
+        position: fixed; inset: 0; background: rgba(7,24,43,0.55);
+        display: flex; align-items: center; justify-content: center; z-index: 300; padding: 1rem;
+    }
+    .modal {
+        background: var(--surface); border-radius: 0.75rem; padding: 1rem;
+        width: 100%; max-width: 420px; box-shadow: 0 20px 40px rgba(0,0,0,0.3);
+    }
+    textarea { width: 100%; padding: 0.55rem; border: 1px solid var(--border); border-radius: 0.5rem; background: var(--surface); resize: vertical; }
+</style>
+
+@code {
+    private enum ViewKind { List, Calendar }
+
+    private ViewKind View = ViewKind.List;
+    private string OwnerFilter = "Both";
+    private bool Loading = true;
+    private List<Event> All = new();
+    private string? CurrentUser;
+
+    private DateTime CalMonth = new(DateTime.Today.Year, DateTime.Today.Month, 1);
+    private DateTime? SelectedDay;
+
+    private EventEditor? Editor;
+
+    // Owner choices = each configured user, plus "Both" for shared events.
+    private IReadOnlyList<string> OwnerChoices =>
+        [.. AuthOptionsAccessor.Value.Users.Select(u => u.Name), EventOwner.Both];
+
+    // ---- derived views ----
+    // "Both"        = everything (every user's + shared).
+    // <user name>   = events involving that user (owner = that user OR Both).
+    private IReadOnlyList<Event> Filtered =>
+        OwnerFilter == "Both"
+            ? All
+            : All.Where(e => e.Owner == OwnerFilter || e.Owner == "Both").ToList();
+
+    private IEnumerable<Event> Someday => Filtered.Where(e => !e.When.HasValue);
+
+    private IEnumerable<IGrouping<DateTime, Event>> Scheduled =>
+        Filtered.Where(e => e.When.HasValue)
+                .OrderBy(e => e.When)
+                .GroupBy(e => e.When!.Value.ToLocalTime().Date);
+
+    private List<CalCell> CalendarCells = new();
+
+    private record CalCell(DateTime Date, bool InMonth, bool IsToday, List<Event> Events);
+
+    // ---- lifecycle ----
+    protected override async Task OnInitializedAsync()
+    {
+        var state = await AuthState.GetAuthenticationStateAsync();
+        CurrentUser = state.User.Identity?.Name;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        Loading = true; StateHasChanged();
+        All = (await Store.GetAllAsync()).ToList();
+        BuildCalendar();
+        Loading = false;
+    }
+
+    private async Task SetFilter(string f) { OwnerFilter = f; BuildCalendar(); await Task.CompletedTask; }
+
+    private void ShiftMonth(int delta)
+    {
+        CalMonth = CalMonth.AddMonths(delta);
+        SelectedDay = null;
+        BuildCalendar();
+    }
+
+    private void BuildCalendar()
+    {
+        // Monday-first 6-week grid covering CalMonth.
+        var first = new DateTime(CalMonth.Year, CalMonth.Month, 1);
+        var offset = ((int)first.DayOfWeek + 6) % 7; // make Monday = 0
+        var start = first.AddDays(-offset);
+
+        var byDay = Filtered.Where(e => e.When.HasValue)
+                            .GroupBy(e => e.When!.Value.ToLocalTime().Date)
+                            .ToDictionary(g => g.Key, g => g.OrderBy(x => x.When).ToList());
+
+        CalendarCells = Enumerable.Range(0, 42)
+            .Select(i => start.AddDays(i))
+            .Select(d => new CalCell(
+                d,
+                d.Month == CalMonth.Month,
+                d == DateTime.Today,
+                byDay.TryGetValue(d, out var list) ? list : new List<Event>()))
+            .ToList();
+    }
+
+    // ---- editor ----
+    private void StartNew()
+    {
+        Editor = new EventEditor { Owner = CurrentUser ?? "Both" };
+    }
+
+    private void StartNewOnDay(DateTime day)
+    {
+        Editor = new EventEditor
+        {
+            Owner = CurrentUser ?? "Both",
+            HasDate = true,
+            Date = day,
+            Time = new TimeOnly(18, 0),
+        };
+    }
+
+    private void StartEdit(Event ev)
+    {
+        var local = ev.When?.ToLocalTime();
+        Editor = new EventEditor
+        {
+            Id = ev.Id,
+            Title = ev.Title,
+            HasDate = ev.When.HasValue,
+            Date = local?.Date ?? DateTime.Today,
+            Time = local.HasValue ? TimeOnly.FromDateTime(local.Value) : new TimeOnly(18, 0),
+            Owner = ev.Owner,
+            Note = ev.Note,
+        };
+    }
+
+    private void CancelEdit() => Editor = null;
+
+    private async Task SaveEditor()
+    {
+        if (Editor is null || string.IsNullOrWhiteSpace(Editor.Title)) return;
+
+        DateTime? whenUtc = Editor.HasDate
+            ? DateTime.SpecifyKind(Editor.Date.Date.Add(Editor.Time.ToTimeSpan()), DateTimeKind.Local).ToUniversalTime()
+            : null;
+
+        if (string.IsNullOrEmpty(Editor.Id))
+        {
+            await Store.AddAsync(new Event
+            {
+                Title = Editor.Title.Trim(),
+                When = whenUtc,
+                Owner = Editor.Owner,
+                Note = string.IsNullOrWhiteSpace(Editor.Note) ? null : Editor.Note!.Trim(),
+                CreatedBy = CurrentUser ?? "",
+            });
+        }
+        else
+        {
+            var existing = await Store.GetByIdAsync(Editor.Id);
+            if (existing is not null)
+            {
+                existing.Title = Editor.Title.Trim();
+                existing.When = whenUtc;
+                existing.Owner = Editor.Owner;
+                existing.Note = string.IsNullOrWhiteSpace(Editor.Note) ? null : Editor.Note!.Trim();
+                await Store.UpdateAsync(existing);
+            }
+        }
+
+        Editor = null;
+        await LoadAsync();
+    }
+
+    private async Task DeleteFromEditor()
+    {
+        if (Editor?.Id is { Length: > 0 } id)
+        {
+            await Store.DeleteAsync(id);
+            Editor = null;
+            await LoadAsync();
+        }
+    }
+
+    private string OwnerClass(string owner) => AuthOptionsAccessor.Value.CssClassFor(owner);
+
+    private string OwnerToggleClass(string owner) => AuthOptionsAccessor.Value.ToggleClassFor(owner);
+
+    private RenderFragment RenderRow(Event ev) => __builder =>
+    {
+        <div class="ev-row" @key="ev.Id">
+            <span class="user-badge @OwnerClass(ev.Owner)">@ev.Owner</span>
+            <div class="ev-title">
+                <div><b>@ev.Title</b></div>
+                @if (ev.When.HasValue)
+                {
+                    <div class="ev-time">@ev.When.Value.ToLocalTime().ToString("HH:mm")</div>
+                }
+                @if (!string.IsNullOrWhiteSpace(ev.Note))
+                {
+                    <div class="ev-time">@ev.Note</div>
+                }
+            </div>
+            <button class="btn btn-ghost" @onclick="() => StartEdit(ev)">✏️</button>
+        </div>
+    };
+
+    private sealed class EventEditor
+    {
+        public string? Id { get; set; }
+        public string Title { get; set; } = "";
+        public bool HasDate { get; set; }
+        public DateTime Date { get; set; } = DateTime.Today;
+        public TimeOnly Time { get; set; } = new(18, 0);
+        public string Owner { get; set; } = "Both";
+        public string? Note { get; set; }
+    }
+}

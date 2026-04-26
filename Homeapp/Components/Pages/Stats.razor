@@ -1,0 +1,405 @@
+@page "/stats"
+@attribute [Authorize]
+@rendermode InteractiveServer
+@inject IExpenseStore Store
+@inject AuthenticationStateProvider AuthState
+@inject IOptions<AuthOptions> AuthOptionsAccessor
+
+<PageTitle>Stats</PageTitle>
+
+<h1>Stats</h1>
+
+<div class="toggle-row">
+    <button class="toggle @(Range == RangeKind.ThisMonth ? "active" : "")" @onclick="() => SetRange(RangeKind.ThisMonth)">This month</button>
+    <button class="toggle @(Range == RangeKind.PickMonth ? "active" : "")" @onclick="() => SetRange(RangeKind.PickMonth)">Pick month</button>
+    <button class="toggle @(Range == RangeKind.AllTime   ? "active" : "")" @onclick="() => SetRange(RangeKind.AllTime)">All time</button>
+</div>
+
+@if (Range == RangeKind.PickMonth)
+{
+    <input type="month" value="@MonthInput" @onchange="OnMonthInputChanged" style="margin-bottom:0.75rem" />
+}
+
+<div class="toggle-row">
+    <button class="toggle tog-both @(Filter == "Both" ? "active" : "")" @onclick='() => SetFilter("Both")'>Both</button>
+    @foreach (var u in AuthOptionsAccessor.Value.Users)
+    {
+        <button class="toggle @AuthOptionsAccessor.Value.ToggleClassFor(u.Name) @(Filter == u.Name ? "active" : "")"
+                @onclick="() => SetFilter(u.Name)">@u.Name</button>
+    }
+</div>
+
+@if (Loading)
+{
+    <p class="muted">Loading…</p>
+}
+else
+{
+    <div class="card text-center">
+        <div class="muted" style="font-size:0.85rem">@ScopeLabel</div>
+        <div style="font-size:2rem;font-weight:700;color:var(--accent-dark)">@Total.ToString("N0") DKK</div>
+        <div class="muted" style="font-size:0.85rem">@Filtered.Count expenses</div>
+    </div>
+
+    @if (ByCategory.Count > 0)
+    {
+        <div class="card">
+            <h2>By category</h2>
+            @{
+                var slices = BuildSlices(ByCategory, Total);
+            }
+            <div class="pie-wrap">
+                <svg class="pie" viewBox="0 0 100 100" role="img" aria-label="Spending by category">
+                    @foreach (var s in slices)
+                    {
+                        var dimmed = CategoryFilter is not null && CategoryFilter != s.Category;
+                        @if (s.IsFull)
+                        {
+                            <circle cx="50" cy="50" r="40" fill="@s.Color"
+                                    class="@(dimmed ? "slice dimmed" : "slice")"
+                                    @onclick="() => ToggleCategoryFilter(s.Category)" />
+                        }
+                        else
+                        {
+                            <path d="@s.Path" fill="@s.Color" stroke="var(--surface)" stroke-width="0.6"
+                                  class="@(dimmed ? "slice dimmed" : "slice")"
+                                  @onclick="() => ToggleCategoryFilter(s.Category)" />
+                        }
+                    }
+                </svg>
+            </div>
+            <ul class="legend">
+                @foreach (var s in slices)
+                {
+                    var selected = CategoryFilter == s.Category;
+                    <li>
+                        <button type="button"
+                                class="legend-btn @(selected ? "selected" : "") @(CategoryFilter is not null && !selected ? "dimmed" : "")"
+                                @onclick="() => ToggleCategoryFilter(s.Category)">
+                            <span class="swatch" style="background:@s.Color"></span>
+                            <span class="legend-cat">@ExpenseCategory.IconFor(s.Category) @s.Category</span>
+                            <span class="legend-amt">@s.Amount.ToString("N0") DKK · @((int)Math.Round(s.Percent))%</span>
+                        </button>
+                    </li>
+                }
+            </ul>
+            <p class="muted footnote">
+                Each slice is one category. Bigger slice = more money spent in @ScopeLabel.ToLowerInvariant().
+                Tap a slice or row to filter the log below.
+            </p>
+        </div>
+    }
+
+    <div class="card">
+        <h2>Log</h2>
+
+        @if (CategoryFilter is not null)
+        {
+            <button type="button" class="filter-chip" @onclick="ClearCategoryFilter">
+                Filter: @ExpenseCategory.IconFor(CategoryFilter) @CategoryFilter <span class="x">×</span>
+            </button>
+        }
+
+        @if (LogGroups.Count == 0)
+        {
+            <p class="muted">No expenses match.</p>
+        }
+        else
+        {
+            @foreach (var grp in LogGroups)
+            {
+                <div class="month-head">
+                    <span>@grp.Key.ToString("MMMM yyyy")</span>
+                    <span class="muted">@grp.Sum(e => e.Amount).ToString("N0") DKK</span>
+                </div>
+                @foreach (var e in grp)
+                {
+                    <div class="log-row" @key="e.Id">
+                        @if (EditingId == e.Id)
+                        {
+                            <div class="stack" style="flex:1">
+                                <input type="number" step="1" @bind="EditAmount" />
+                                <select @bind="EditCategory">
+                                    @foreach (var c in ExpenseCategory.All)
+                                    {
+                                        <option value="@c.Name">@c.Icon @c.Name</option>
+                                    }
+                                </select>
+                                <input type="datetime-local" @bind="EditWhen" />
+                                <input type="text" placeholder="Note" @bind="EditNote" />
+                                <div class="row">
+                                    <button class="btn btn-primary" @onclick="() => SaveEdit(e)">Save</button>
+                                    <button class="btn btn-ghost" @onclick="CancelEdit">Cancel</button>
+                                    <button class="btn btn-danger" style="margin-left:auto" @onclick="() => Delete(e)">Delete</button>
+                                </div>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="ico">@ExpenseCategory.IconFor(e.Category)</div>
+                            <div style="flex:1">
+                                <div><b>@e.Amount.ToString("N0") DKK</b> · @e.Category</div>
+                                <div class="muted" style="font-size:0.8rem">
+                                    @e.User · @e.CreatedUtc.ToLocalTime().ToString("dd MMM HH:mm")
+                                    @if (!string.IsNullOrWhiteSpace(e.Note)) { <text> · @e.Note</text> }
+                                </div>
+                            </div>
+                            <button class="btn btn-ghost" @onclick="() => StartEdit(e)">✏️</button>
+                        }
+                    </div>
+                }
+            }
+        }
+    </div>
+}
+
+<style>
+    .pie-wrap { display: flex; justify-content: center; padding: 0.5rem 0 0.75rem; }
+    .pie { width: 70%; max-width: 240px; height: auto; filter: drop-shadow(0 2px 8px rgba(0,0,0,0.08)); }
+    .slice { cursor: pointer; transition: opacity 0.2s, transform 0.15s; transform-origin: 50px 50px; }
+    .slice:hover { opacity: 0.85; }
+    .slice.dimmed { opacity: 0.25; }
+
+    .legend { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.25rem; }
+    .legend li { margin: 0; }
+    .legend-btn {
+        display: grid; grid-template-columns: 0.9rem 1fr auto;
+        align-items: center; gap: 0.5rem; font-size: 0.85rem;
+        width: 100%; text-align: left; padding: 0.4rem 0.5rem;
+        background: transparent; border: 1px solid transparent;
+        border-radius: 0.45rem; cursor: pointer; color: inherit; font: inherit;
+        transition: background 0.15s, border-color 0.15s, opacity 0.2s;
+    }
+    .legend-btn:hover { background: var(--surface-2); }
+    .legend-btn.selected { background: var(--surface-2); border-color: var(--accent); }
+    .legend-btn.dimmed { opacity: 0.5; }
+
+    .swatch { width: 0.9rem; height: 0.9rem; border-radius: 0.25rem; }
+    .legend-cat { font-weight: 600; }
+    .legend-amt { color: var(--muted); font-size: 0.8rem; white-space: nowrap; }
+    .footnote { font-size: 0.75rem; margin-top: 0.5rem; text-align: center; }
+
+    .filter-chip {
+        display: inline-flex; align-items: center; gap: 0.4rem;
+        background: var(--accent); color: white; border: none;
+        padding: 0.35rem 0.7rem; border-radius: 999px; font-weight: 600; font-size: 0.85rem;
+        cursor: pointer; margin-bottom: 0.6rem;
+    }
+    .filter-chip .x { font-size: 1.1rem; line-height: 1; }
+    .filter-chip:hover { background: var(--accent-dark); }
+
+    .month-head {
+        display: flex; justify-content: space-between; align-items: baseline;
+        font-weight: 700; padding: 0.6rem 0 0.3rem; border-bottom: 2px solid var(--border);
+    }
+
+    .log-row { display: flex; align-items: center; gap: 0.6rem; padding: 0.5rem 0; border-bottom: 1px solid var(--border); }
+    .log-row:last-child { border-bottom: none; }
+    .log-row .ico { font-size: 1.4rem; }
+</style>
+
+@code {
+    private enum RangeKind { ThisMonth, PickMonth, AllTime }
+
+    private RangeKind Range = RangeKind.ThisMonth;
+    private string MonthInput = DateTime.Today.ToString("yyyy-MM");
+    private int PickedYear = DateTime.Today.Year;
+    private int PickedMonth = DateTime.Today.Month;
+
+    private string Filter = "Both";
+    private bool Loading = true;
+    private IReadOnlyList<Expense> Filtered = Array.Empty<Expense>();
+    private decimal Total;
+
+    private List<CategoryRow> ByCategory = new();
+    private List<IGrouping<DateTime, Expense>> MonthlyGroups = new();
+
+    private string? EditingId;
+    private decimal EditAmount;
+    private string EditCategory = "Other";
+    private string? EditNote;
+    private DateTime EditWhen;
+
+    /// <summary>When set, the log shows only expenses in this category.</summary>
+    private string? CategoryFilter;
+
+    /// <summary>Log groups after applying the optional category filter.</summary>
+    private List<IGrouping<DateTime, Expense>> LogGroups => CategoryFilter is null
+        ? MonthlyGroups
+        : Filtered
+            .Where(e => e.Category == CategoryFilter)
+            .OrderByDescending(e => e.CreatedUtc)
+            .GroupBy(e => new DateTime(e.CreatedUtc.ToLocalTime().Year, e.CreatedUtc.ToLocalTime().Month, 1))
+            .OrderByDescending(g => g.Key)
+            .ToList();
+
+    private void ToggleCategoryFilter(string category)
+    {
+        CategoryFilter = CategoryFilter == category ? null : category;
+    }
+
+    private void ClearCategoryFilter() => CategoryFilter = null;
+
+    private record CategoryRow(string Category, decimal Total);
+
+    private string ScopeLabel => Range switch
+    {
+        RangeKind.ThisMonth => $"{DateTime.Today:MMMM yyyy} total",
+        RangeKind.PickMonth => $"{new DateTime(PickedYear, PickedMonth, 1):MMMM yyyy} total",
+        _                   => "All time total",
+    };
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task SetRange(RangeKind r) { Range = r; await LoadAsync(); }
+    private async Task SetFilter(string f) { Filter = f; await LoadAsync(); }
+
+    private async Task OnMonthInputChanged(ChangeEventArgs e)
+    {
+        MonthInput = e.Value?.ToString() ?? MonthInput;
+        if (DateTime.TryParseExact(MonthInput + "-01", "yyyy-MM-dd",
+                System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out var dt))
+        {
+            PickedYear = dt.Year;
+            PickedMonth = dt.Month;
+            await LoadAsync();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        Loading = true;
+        StateHasChanged();
+
+        var users = Filter == "Both"
+            ? AuthOptionsAccessor.Value.AllUserNames()
+            : new[] { Filter };
+
+        IReadOnlyList<Expense> data = Range switch
+        {
+            RangeKind.ThisMonth => await Store.GetMonthAsync(users, DateTime.UtcNow.Year, DateTime.UtcNow.Month),
+            RangeKind.PickMonth => await Store.GetMonthAsync(users, PickedYear, PickedMonth),
+            _                   => await Store.GetAllAsync(users),
+        };
+
+        Filtered = data;
+        Total = data.Sum(e => e.Amount);
+
+        ByCategory = data.GroupBy(e => e.Category)
+                         .Select(g => new CategoryRow(g.Key, g.Sum(x => x.Amount)))
+                         .OrderByDescending(r => r.Total)
+                         .ToList();
+
+        MonthlyGroups = data
+            .OrderByDescending(e => e.CreatedUtc)
+            .GroupBy(e => new DateTime(e.CreatedUtc.ToLocalTime().Year, e.CreatedUtc.ToLocalTime().Month, 1))
+            .OrderByDescending(g => g.Key)
+            .ToList();
+
+        Loading = false;
+    }
+
+    private void StartEdit(Expense e)
+    {
+        EditingId = e.Id;
+        EditAmount = e.Amount;
+        EditCategory = e.Category;
+        EditNote = e.Note;
+        EditWhen = e.CreatedUtc.ToLocalTime();
+    }
+
+    private void CancelEdit() => EditingId = null;
+
+    private async Task SaveEdit(Expense e)
+    {
+        var newWhenUtc = DateTime.SpecifyKind(EditWhen, DateTimeKind.Local).ToUniversalTime();
+        var monthChanged = newWhenUtc.Year != e.CreatedUtc.Year || newWhenUtc.Month != e.CreatedUtc.Month;
+
+        if (monthChanged)
+        {
+            // PartitionKey is per-user-per-month → moving to a different month means
+            // delete from old partition + insert into new one.
+            await Store.DeleteAsync(e.User, e.CreatedUtc, e.Id);
+            e.CreatedUtc = newWhenUtc;
+            e.Amount = EditAmount;
+            e.Category = EditCategory;
+            e.Note = string.IsNullOrWhiteSpace(EditNote) ? null : EditNote!.Trim();
+            await Store.AddAsync(e);
+        }
+        else
+        {
+            e.CreatedUtc = newWhenUtc;
+            e.Amount = EditAmount;
+            e.Category = EditCategory;
+            e.Note = string.IsNullOrWhiteSpace(EditNote) ? null : EditNote!.Trim();
+            await Store.UpdateAsync(e);
+        }
+
+        EditingId = null;
+        await LoadAsync();
+    }
+
+    private async Task Delete(Expense e)
+    {
+        await Store.DeleteAsync(e.User, e.CreatedUtc, e.Id);
+        EditingId = null;
+        await LoadAsync();
+    }
+
+    /// <summary>
+    /// Computes pie-chart slice geometry from category totals.
+    /// We draw on a 100×100 viewBox with center (50, 50) and radius 40.
+    /// </summary>
+    private static List<Slice> BuildSlices(List<CategoryRow> rows, decimal total)
+    {
+        var result = new List<Slice>();
+        if (total <= 0 || rows.Count == 0) return result;
+
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        double cumulative = 0;
+        for (int i = 0; i < rows.Count; i++)
+        {
+            var r = rows[i];
+            double share = (double)(r.Total / total);
+            // A single slice covering ~100% can't be expressed as an arc whose start == end,
+            // so we render those as a full circle.
+            bool isFull = rows.Count == 1 || share >= 0.999;
+
+            string path = "";
+            if (!isFull)
+            {
+                double a1 = cumulative * 2 * Math.PI;
+                double a2 = (cumulative + share) * 2 * Math.PI;
+                double x1 = 50 + 40 * Math.Sin(a1);
+                double y1 = 50 - 40 * Math.Cos(a1);
+                double x2 = 50 + 40 * Math.Sin(a2);
+                double y2 = 50 - 40 * Math.Cos(a2);
+                int large = share > 0.5 ? 1 : 0;
+
+                path = string.Create(inv, $"M 50 50 L {x1:0.###} {y1:0.###} A 40 40 0 {large} 1 {x2:0.###} {y2:0.###} Z");
+            }
+
+            cumulative += share;
+            result.Add(new Slice(r.Category, r.Total, share * 100, path, isFull, Palette[i % Palette.Length]));
+        }
+        return result;
+    }
+
+    private sealed record Slice(string Category, decimal Amount, double Percent, string Path, bool IsFull, string Color);
+
+    /// <summary>10-color palette tuned for high contrast against neighbours.</summary>
+    private static readonly string[] Palette =
+    [
+        "#38bdf8", // sky
+        "#f97316", // orange
+        "#ec4899", // pink
+        "#8b5cf6", // violet
+        "#16a34a", // green
+        "#facc15", // yellow
+        "#0ea5e9", // deeper sky
+        "#f43f5e", // rose
+        "#14b8a6", // teal
+        "#a78bfa", // light purple
+    ];
+}

@@ -1,0 +1,16 @@
+{
+  "Logging": {
+    "LogLevel": {
+      "Default": "Information",
+      "Microsoft.AspNetCore": "Warning"
+    }
+  },
+  "Auth": {
+    // Define one entry per person who can sign in to your local dev instance.
+    // Emoji is optional and just decorates the login tile.
+    "Users": [
+      { "Name": "user1", "Password": "REPLACE-WITH-YOUR-DEV-PASSWORD", "Emoji": "🙂" },
+      { "Name": "user2", "Password": "REPLACE-WITH-YOUR-DEV-PASSWORD", "Emoji": "🙂" }
+    ]
+  }
+}

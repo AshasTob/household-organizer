@@ -1,0 +1,64 @@
+# =============================================================
+# Build outputs
+# =============================================================
+[Bb]in/
+[Oo]bj/
+out/
+publish/
+*.dll
+*.exe
+*.pdb
+
+# =============================================================
+# Visual Studio / Rider / VS Code
+# =============================================================
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.userprefs
+*.swp
+
+# =============================================================
+# Local app data
+# Expense/event JSON files live here when running locally.
+# These are *your* records — never commit them.
+# =============================================================
+App_Data/
+
+# =============================================================
+# Secrets
+# Anything matching these patterns must NEVER be committed.
+# Use the corresponding *.example template for reference.
+# =============================================================
+appsettings.Development.json
+appsettings.Local.json
+appsettings.*.Local.json
+secrets.json
+.env
+.env.*
+*.pfx
+*.cer
+*.key
+
+# .NET user-secrets storage (kept by the SDK in user profile, but just in case)
+**/UserSecrets/
+
+# =============================================================
+# Logs / temp
+# =============================================================
+*.log
+*.tmp
+TestResults/
+[Dd]ebug/
+[Rr]elease/
+
+# =============================================================
+# OS junk
+# =============================================================
+.DS_Store
+Thumbs.db
+desktop.ini

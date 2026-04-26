@@ -1,0 +1,73 @@
+@page "/login"
+@layout EmptyLayout
+@attribute [AllowAnonymous]
+@inject IOptions<AuthOptions> AuthOptionsAccessor
+
+<PageTitle>Login</PageTitle>
+
+<div class="login-wrap">
+    <h1 class="text-center">Homeapp</h1>
+    <p class="muted text-center">Who's adding an expense?</p>
+
+    <form method="post" action="/auth/login" class="stack">
+        <input type="hidden" name="returnUrl" value="@ReturnUrl" />
+
+        @if (Users.Count == 0)
+        {
+            <div class="validation-message text-center">
+                No users are configured. Add some to <code>appsettings.Development.json</code>
+                (locally) or to App Service configuration (in Azure).
+            </div>
+        }
+        else
+        {
+            <div class="user-pick" style="grid-template-columns: repeat(@Users.Count, 1fr);">
+                @foreach (var u in Users)
+                {
+                    <label class="user-tile">
+                        <input type="radio" name="user" value="@u.Name" checked="@(SelectedUser == u.Name)" />
+                        <span class="emoji">@(string.IsNullOrWhiteSpace(u.Emoji) ? "🙂" : u.Emoji)</span>
+                        <span class="name">@u.Name</span>
+                    </label>
+                }
+            </div>
+
+            <input type="password" name="password" placeholder="Password" autocomplete="current-password" required />
+
+            @if (HasError)
+            {
+                <div class="validation-message text-center">Wrong user or password.</div>
+            }
+
+            <button type="submit" class="btn btn-primary btn-block">Sign in</button>
+            <p class="muted text-center" style="font-size:0.8rem">You'll stay signed in on this device for a year.</p>
+        }
+    </form>
+</div>
+
+<style>
+    .login-wrap { padding-top: 3rem; }
+    .user-pick { display: grid; gap: 0.6rem; }
+    .user-tile {
+        background: var(--surface); border: 2px solid var(--border);
+        border-radius: 0.75rem; padding: 1rem; text-align: center; cursor: pointer;
+        transition: border-color 0.15s, transform 0.05s;
+    }
+    .user-tile:active { transform: scale(0.98); }
+    .user-tile:has(input:checked) { border-color: var(--accent); background: var(--surface-2); }
+    .user-tile input { position: absolute; opacity: 0; pointer-events: none; }
+    .user-tile .emoji { font-size: 2rem; display: block; }
+    .user-tile .name { font-weight: 600; display: block; margin-top: 0.25rem; }
+</style>
+
+@code {
+    [SupplyParameterFromQuery(Name = "error")] public string? Error { get; set; }
+    [SupplyParameterFromQuery(Name = "returnUrl")] public string? ReturnUrl { get; set; }
+    [SupplyParameterFromQuery(Name = "user")] public string? UserHint { get; set; }
+
+    private bool HasError => Error == "1";
+    private IReadOnlyList<UserCredential> Users => AuthOptionsAccessor.Value.Users;
+    private string SelectedUser =>
+        !string.IsNullOrEmpty(UserHint) ? UserHint! :
+        (Users.FirstOrDefault()?.Name ?? "");
+}

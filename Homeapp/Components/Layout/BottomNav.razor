@@ -1,0 +1,21 @@
+@implements IDisposable
+@inject NavigationManager Nav
+
+<nav class="bottom-nav">
+    <a href="/"        class="@LinkClass("/")">       <span>➕</span><label>Add</label></a>
+    <a href="/stats"   class="@LinkClass("/stats")">  <span>📊</span><label>Stats</label></a>
+    <a href="/events"  class="@LinkClass("/events")"> <span>📅</span><label>Events</label></a>
+    <a href="/account" class="@LinkClass("/account")"><span>👤</span><label>Me</label></a>
+</nav>
+
+@code {
+    protected override void OnInitialized() => Nav.LocationChanged += OnLocationChanged;
+    private void OnLocationChanged(object? s, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e) => InvokeAsync(StateHasChanged);
+    public void Dispose() => Nav.LocationChanged -= OnLocationChanged;
+
+    private string LinkClass(string href)
+    {
+        var current = "/" + new Uri(Nav.Uri).AbsolutePath.Trim('/');
+        return current.Equals(href, StringComparison.OrdinalIgnoreCase) ? "tab active" : "tab";
+    }
+}

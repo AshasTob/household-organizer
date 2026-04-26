@@ -1,0 +1,189 @@
+﻿@page "/"
+@attribute [Authorize]
+@rendermode InteractiveServer
+@inject IExpenseStore Store
+@inject AuthenticationStateProvider AuthState
+
+<PageTitle>Add expense</PageTitle>
+
+<h1 class="text-center">Add expense</h1>
+
+<div class="amount-display">
+    <span class="amount">@Amount</span>
+    <span class="currency">DKK</span>
+</div>
+
+<div class="keypad">
+    @foreach (var key in new[] { "1","2","3","4","5","6","7","8","9","C","0","⌫" })
+    {
+        <button type="button" class="key" @onclick="() => OnKey(key)">@key</button>
+    }
+</div>
+
+<div class="categories">
+    @foreach (var cat in ExpenseCategory.All)
+    {
+        <button type="button"
+                class="cat @(SelectedCategory == cat.Name ? "selected" : "")"
+                @onclick="() => SelectedCategory = cat.Name">
+            <span class="ico">@cat.Icon</span>
+            <span class="lbl">@cat.Name</span>
+        </button>
+    }
+</div>
+
+@if (ShowNote)
+{
+    <input type="text" placeholder="Note (optional)" @bind="Note" @bind:event="oninput" />
+}
+else
+{
+    <button type="button" class="btn btn-ghost btn-block" @onclick="() => ShowNote = true">+ Add note</button>
+}
+
+@if (ShowDatePicker)
+{
+    <div class="row">
+        <input type="datetime-local" @bind="When" />
+        <button type="button" class="btn btn-ghost" @onclick="ResetDateToNow" title="Back to now">⟲</button>
+    </div>
+}
+else
+{
+    <button type="button" class="btn btn-ghost btn-block" @onclick="OpenDatePicker">
+        📅 @WhenLabel <span class="muted" style="font-weight:400">· tap to change</span>
+    </button>
+}
+
+<button type="button" class="btn btn-primary btn-block add-btn"
+        disabled="@(!CanSubmit)" @onclick="Save">
+    Add @(Amount > 0 ? Amount + " DKK" : "")
+</button>
+
+@if (ShowToast)
+{
+    <div class="toast">✓ Added @LastSaved DKK · @LastCategory</div>
+}
+
+<style>
+    .amount-display {
+        display: flex; align-items: baseline; justify-content: center; gap: 0.5rem;
+        margin: 1rem 0;
+    }
+    .amount-display .amount { font-size: 3rem; font-weight: 700; color: var(--accent); }
+    .amount-display .currency { font-size: 1.25rem; color: var(--muted); }
+
+    .keypad {
+        display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; margin-bottom: 1rem;
+    }
+    .key {
+        background: var(--surface); border: 1px solid var(--border); border-radius: 0.6rem;
+        padding: 1rem; font-size: 1.4rem; font-weight: 600; cursor: pointer;
+        transition: background 0.1s, transform 0.05s;
+    }
+    .key:active { background: var(--border); transform: scale(0.97); }
+
+    .categories {
+        display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.4rem; margin-bottom: 1rem;
+    }
+    .cat {
+        background: var(--surface); border: 2px solid var(--border); border-radius: 0.55rem;
+        padding: 0.5rem 0.2rem; font-size: 0.65rem; cursor: pointer; text-align: center;
+        transition: border-color 0.15s;
+    }
+    .cat .ico { display: block; font-size: 1.4rem; }
+    .cat .lbl { display: block; color: var(--muted); }
+    .cat.selected { border-color: var(--accent); }
+    .cat.selected .lbl { color: var(--text); font-weight: 600; }
+
+    .add-btn { margin-top: 1rem; }
+</style>
+
+@code {
+    private int Amount;          // whole DKK
+    private string SelectedCategory = "Groceries";
+    private string? Note;
+    private bool ShowNote;
+    private bool ShowToast;
+    private int LastSaved;
+    private string LastCategory = "";
+    private string? CurrentUser;
+
+    private DateTime When = DateTime.Now;   // local time, what user types in datetime-local
+    private bool ShowDatePicker;
+    private bool DateExplicit;              // true once user picked a date manually
+
+    private bool CanSubmit => Amount > 0 && !string.IsNullOrEmpty(SelectedCategory);
+
+    private string WhenLabel => DateExplicit
+        ? When.ToString("dd MMM yyyy · HH:mm")
+        : "Now";
+
+    protected override async Task OnInitializedAsync()
+    {
+        var state = await AuthState.GetAuthenticationStateAsync();
+        CurrentUser = state.User.Identity?.Name;
+    }
+
+    private void OnKey(string k)
+    {
+        if (k == "⌫") { Amount /= 10; return; }
+        if (k == "C") { Amount = 0; return; }
+        if (Amount >= 1_000_000) return;
+        if (int.TryParse(k, out var d))
+            Amount = Amount * 10 + d;
+    }
+
+    private void OpenDatePicker()
+    {
+        When = DateTime.Now;
+        DateExplicit = true;
+        ShowDatePicker = true;
+    }
+
+    private void ResetDateToNow()
+    {
+        DateExplicit = false;
+        ShowDatePicker = false;
+    }
+
+    private async Task Save()
+    {
+        if (!CanSubmit || string.IsNullOrEmpty(CurrentUser)) return;
+
+        // If user didn't change the date, log it as "right now" (UTC).
+        // If they did, treat the value as local time and convert to UTC.
+        var createdUtc = DateExplicit
+            ? DateTime.SpecifyKind(When, DateTimeKind.Local).ToUniversalTime()
+            : DateTime.UtcNow;
+
+        var expense = new Expense
+        {
+            User = CurrentUser!,
+            Amount = Amount,
+            Category = SelectedCategory,
+            Note = string.IsNullOrWhiteSpace(Note) ? null : Note!.Trim(),
+            CreatedUtc = createdUtc,
+        };
+
+        await Store.AddAsync(expense);
+
+        LastSaved = Amount;
+        LastCategory = SelectedCategory;
+        Amount = 0;
+        Note = null;
+        ShowNote = false;
+        DateExplicit = false;
+        ShowDatePicker = false;
+        ShowToast = true;
+        StateHasChanged();
+        _ = HideToastSoon();
+    }
+
+    private async Task HideToastSoon()
+    {
+        await Task.Delay(2500);
+        ShowToast = false;
+        await InvokeAsync(StateHasChanged);
+    }
+}
